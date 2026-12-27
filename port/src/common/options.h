@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
 
@@ -73,6 +74,7 @@ struct Options {
     uint32_t render_percent_docked = 75;  // separate docked render resolution scale (50..100%)
     bool rumble = true;                   // HD Rumble enabled
     bool swap_ab = false;                 // swap A/B buttons (Nintendo vs Xbox layout)
+    bool swap_xy = false;                 // swap X/Y buttons (Nintendo vs Xbox layout)
     uint32_t object_distance = 100;       // native object draw distance percent (75, 100, 150, 200)
     bool p1_inf_health = false;           // native cheat: Player 1 infinite health
     bool p1_inf_energy = false;           // native cheat: Player 1 infinite energy/rage
@@ -117,5 +119,10 @@ void RequestUnlock(Unlock u);
 void RequestRefill(int player);  // 0 = P1, 1 = P2
 void Tick(X86Context& ctx);
 }  // namespace cheats
+
+namespace buttons {
+void Init(const std::filesystem::path& game_dir);
+void MaybeSwapIcon(uint8_t* bgra32x32);
+}  // namespace buttons
 
 }  // namespace game

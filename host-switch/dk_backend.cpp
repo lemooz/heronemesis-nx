@@ -2609,6 +2609,9 @@ void DkBackend::UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& f
             if (d.depth > 1) px.clear();
             DecodeLevel(d, l, f, p, colours, px, pitch);
             uint32_t mw = std::max(tx.w >> l, 1u), mh = std::max(tx.h >> l, 1u), md = std::max(tx.depth >> l, 1u);
+            if (!bc && !tx.decode && mw == 32 && mh == 32 && md == 1 && px.size() == 32 * 32 * 4) {
+                game::buttons::MaybeSwapIcon(px.data());
+            }
             const std::vector<uint8_t>* src = &px;
             if (tx.decode) {
                 DecodeDxt(fi.host, px, pitch, mw, mh, md, decoded);
@@ -2664,6 +2667,10 @@ Img* DkBackend::BindGuestTexture(const State& s, int stage, const TextureDesc& d
         t.frame = presents_ + 1;
         t.palette = palette.hash;
         uint64_t epoch = DirtyEpoch(d.data);
+        if (d.width == 32 && d.height == 32) {
+            uint64_t swap_bits = (game::Opt().swap_ab ? 1ull : 0ull) | (game::Opt().swap_xy ? 2ull : 0ull);
+            epoch ^= swap_bits << 60;
+        }
         // a lock (the epoch) or a new palette re-uploads at once; the memory signature, for a write without a lock,
         // is taken on every 4th frame of a texture (staggered by its address). It was 4.5% of the title's thread at
         // level 27 (console run dk4) and saw no change a lock had not already shown in a run through the films,

@@ -267,7 +267,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kBrightness, kSkipRevsub, kSkipShadow,
              kGyroVertical, kGyroAxis, kGyroSteadiness, kGyroDriftFix, kOled, kRenderWide,
-             kRenderDocked, kObjectDistance, kRumble, kSwapAb,
+             kRenderDocked, kObjectDistance, kRumble, kSwapAb, kSwapXy,
              kP1InfHealth, kP1InfEnergy, kP1Refill, kP2InfHealth, kP2InfEnergy, kP2Refill,
              kUnlockAll, kUnlockChars, kUnlockArenas, kUnlockCards, kUnlockComics };
 
@@ -297,6 +297,7 @@ constexpr Row kMotionRows[] = {
     {Kind::Heading, -1, "CONTROLS"},
     {Kind::Value, kRumble, "HD RUMBLE"},
     {Kind::Value, kSwapAb, "SWAP A / B BUTTONS"},
+    {Kind::Value, kSwapXy, "SWAP X / Y BUTTONS"},
 };
 
 constexpr Row kControllerRows[] = {
@@ -414,6 +415,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kUnlockBlackOps: return &o.unlock_black_ops;
         case kRumble: return &o.rumble;
         case kSwapAb: return &o.swap_ab;
+        case kSwapXy: return &o.swap_xy;
         case kP1InfHealth: return &o.p1_inf_health;
         case kP1InfEnergy: return &o.p1_inf_energy;
         case kP2InfHealth: return &o.p2_inf_health;

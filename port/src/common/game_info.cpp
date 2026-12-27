@@ -21,6 +21,7 @@ void Pad(int port, input::Pad& pad) {
         return;
     }
     if (Opt().swap_ab) std::swap(pad.analog[0], pad.analog[1]);
+    if (Opt().swap_xy) std::swap(pad.analog[2], pad.analog[3]);
     if (port == 0) input::Keyboard(pad);
 }
 
@@ -54,6 +55,7 @@ void Init() {
     BootLanguage();
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
+    buttons::Init(app::ExeDir() / "game");
 }
 
 void Save(void* table) {
@@ -99,6 +101,7 @@ const app::GameInfo app::kGame = {
                 {"object_distance", nullptr, &game::Opt().object_distance},
                 {"rumble", &game::Opt().rumble, nullptr},
                 {"swap_ab", &game::Opt().swap_ab, nullptr},
+                {"swap_xy", &game::Opt().swap_xy, nullptr},
                 {"screen_filter", nullptr, &game::Opt().screen_filter},
                 {"brightness", nullptr, &game::Opt().brightness},
                 {"render_wide", nullptr, &game::Opt().render_wide},
