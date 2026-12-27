@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -136,10 +137,14 @@ bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_fil
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
         struct addrinfo* res = nullptr;
-        if (getaddrinfo(u.host.c_str(), u.port.c_str(), &hints, &res) != 0 || !res) return false;
+        if (getaddrinfo(u.host.c_str(), u.port.c_str(), &hints, &res) != 0 || !res) {
+            LOGW("updater: getaddrinfo failed for %s (errno=%d)", u.host.c_str(), errno);
+            return false;
+        }
 
         int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
         if (sock < 0) {
+            LOGW("updater: socket() failed (errno=%d)", errno);
             freeaddrinfo(res);
             return false;
         }
@@ -148,6 +153,7 @@ bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_fil
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
         if (connect(sock, res->ai_addr, res->ai_addrlen) != 0) {
+            LOGW("updater: connect(%s:%s) failed (errno=%d)", u.host.c_str(), u.port.c_str(), errno);
             close(sock);
             freeaddrinfo(res);
             return false;
@@ -157,13 +163,22 @@ bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_fil
         SslContext ctx{};
         SslConnection conn{};
         Result rc = sslCreateContext(&ctx, SslVersion_TlsV12 | SslVersion_TlsV13);
+        if (R_FAILED(rc)) rc = sslCreateContext(&ctx, SslVersion_Auto);
         if (R_SUCCEEDED(rc)) rc = sslContextCreateConnection(&ctx, &conn);
         if (R_SUCCEEDED(rc)) rc = sslConnectionSetOption(&conn, SslOptionType_DoNotCloseSocket, true);
-        if (R_SUCCEEDED(rc) && socketSslConnectionSetSocketDescriptor(&conn, sock) < 0) rc = MAKERESULT(Module_Libnx, 1);
+        if (R_SUCCEEDED(rc)) {
+            // libnx returns -1 with errno==ENOENT when no previous sockfd was bound; must be ignored!
+            errno = 0;
+            if (socketSslConnectionSetSocketDescriptor(&conn, sock) < 0 && errno != ENOENT) {
+                LOGW("updater: SetSocketDescriptor failed (errno=%d)", errno);
+                rc = MAKERESULT(Module_Libnx, 1);
+            }
+        }
         if (R_SUCCEEDED(rc)) rc = sslConnectionSetHostName(&conn, u.host.c_str(), uint32_t(u.host.size()));
         if (R_SUCCEEDED(rc)) rc = sslConnectionSetVerifyOption(&conn, SslVerifyOption_PeerCa | SslVerifyOption_HostName);
         if (R_SUCCEEDED(rc)) rc = sslConnectionDoHandshake(&conn, nullptr, nullptr, nullptr, 0);
         if (R_FAILED(rc)) {
+            LOGW("updater: TLS handshake failed for %s (rc=0x%X)", u.host.c_str(), rc);
             sslConnectionClose(&conn);
             sslContextClose(&ctx);
             close(sock);
