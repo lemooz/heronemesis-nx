@@ -122,7 +122,7 @@ void Tick(X86Context& ctx);
 
 namespace buttons {
 void Init(const std::filesystem::path& game_dir);
-void MaybeSwapIcon(uint8_t* bgra32x32);
+void MaybeSwapIcon(uint8_t* bgra, uint32_t w, uint32_t h);
 }  // namespace buttons
 
 }  // namespace game

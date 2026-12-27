@@ -2609,8 +2609,9 @@ void DkBackend::UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& f
             if (d.depth > 1) px.clear();
             DecodeLevel(d, l, f, p, colours, px, pitch);
             uint32_t mw = std::max(tx.w >> l, 1u), mh = std::max(tx.h >> l, 1u), md = std::max(tx.depth >> l, 1u);
-            if (!bc && !tx.decode && mw == 32 && mh == 32 && md == 1 && px.size() == 32 * 32 * 4) {
-                game::buttons::MaybeSwapIcon(px.data());
+            if (!bc && !tx.decode && md == 1 && ((mw == 32 && mh == 32) || (mw == 64 && mh == 64)) &&
+                px.size() == size_t(mw) * mh * 4) {
+                game::buttons::MaybeSwapIcon(px.data(), mw, mh);
             }
             const std::vector<uint8_t>* src = &px;
             if (tx.decode) {
