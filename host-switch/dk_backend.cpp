@@ -204,6 +204,7 @@ struct DrawTextures {
 struct Module {
     DkShader shader;
     bool ok = false;
+    bool pending = false;  // async compile in progress on UamMain
     std::vector<glshader::Pair> pairs;
 };
 
@@ -967,7 +968,9 @@ private:
     uint32_t nreads_ = 0;
 
     // shaders
-    Module* EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash);
+    Module* EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash, bool sync = false);
+    void StartUamThread();
+    void DrainAsyncShaders();
     bool CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log);
     bool LoadShader(const std::vector<uint8_t>& dksh, DkShader& out);
     bool LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, std::vector<uint8_t>& dksh);
@@ -1080,7 +1083,20 @@ private:
     uint32_t rb_size_ = 0;
     DkFence rb_fence_ = {};
 
-    // the uam thread: one compile at a time, the title's thread waiting for it
+    // the uam thread: handles both synchronous boot shaders and non-blocking async gameplay shaders
+    struct AsyncJob {
+        uint64_t hash = 0;
+        std::string src, entry;
+        vkshader::Stage stage = vkshader::Stage::Vertex;
+    };
+    struct AsyncDone {
+        uint64_t hash = 0;
+        bool ok = false;
+        std::vector<glshader::Pair> pairs;
+        std::vector<uint8_t> dksh;
+        std::string log;
+        uint64_t ns = 0;
+    };
     pthread_t uam_thread_{};
     bool uam_started_ = false;
     std::mutex uam_m_;
@@ -1088,6 +1104,8 @@ private:
     const std::string* uam_glsl_ = nullptr;
     bool uam_vertex_ = false, uam_done_ = false;
     uam::Result uam_result_;
+    std::vector<AsyncJob> async_q_;
+    std::vector<AsyncDone> async_done_;
 
     // state already bound: an unchanged one costs no command
     DkStates st_{};
@@ -1733,34 +1751,92 @@ void* DkBackend::UamMain(void* p) {
     uam::init(true);
     for (;;) {
         std::unique_lock lock(self->uam_m_);
-        self->uam_cv_.wait(lock, [self] { return self->uam_glsl_ != nullptr; });
-        const std::string* glsl = self->uam_glsl_;
-        bool vertex = self->uam_vertex_;
+        self->uam_cv_.wait(lock, [self] { return self->uam_glsl_ != nullptr || !self->async_q_.empty(); });
+        if (self->uam_glsl_ != nullptr) {
+            const std::string* glsl = self->uam_glsl_;
+            bool vertex = self->uam_vertex_;
+            lock.unlock();
+            uam::Result r = uam::compile(vertex ? uam::Stage::Vertex : uam::Stage::Fragment, glsl->c_str());
+            lock.lock();
+            self->uam_result_ = std::move(r);
+            self->uam_glsl_ = nullptr;
+            self->uam_done_ = true;
+            lock.unlock();
+            self->uam_cv_.notify_all();
+            continue;
+        }
+        AsyncJob job = std::move(self->async_q_.front());
+        self->async_q_.erase(self->async_q_.begin());
         lock.unlock();
-        uam::Result r = uam::compile(vertex ? uam::Stage::Vertex : uam::Stage::Fragment, glsl->c_str());
+
+        auto t0 = std::chrono::steady_clock::now();
+        AsyncDone done;
+        done.hash = job.hash;
+        bool vertex = job.stage == vkshader::Stage::Vertex;
+        std::vector<uint32_t> spirv;
+        std::string glsl;
+        if (vkshader::Compile(job.src, job.entry.c_str(), job.stage, job.hash, spirv) &&
+            glshader::ToGlsl(spirv, vertex, 0, glsl, done.pairs)) {
+            uam::Result r = uam::compile(vertex ? uam::Stage::Vertex : uam::Stage::Fragment, glsl.c_str());
+            done.log = std::move(r.log);
+            done.ok = r.ok;
+            if (r.ok) {
+                done.dksh = std::move(r.dksh);
+                self->StoreCached(job.hash, done.pairs, done.dksh);
+            }
+        }
+        done.ns = NsSince(t0);
         lock.lock();
-        self->uam_result_ = std::move(r);
-        self->uam_glsl_ = nullptr;
-        self->uam_done_ = true;
+        self->async_done_.push_back(std::move(done));
         lock.unlock();
-        self->uam_cv_.notify_all();
     }
     return nullptr;
 }
 
-bool DkBackend::CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log) {
-    if (!uam_started_) {
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 8u << 20);
-        int e = pthread_create(&uam_thread_, &attr, UamMain, this);
-        pthread_attr_destroy(&attr);
-        if (e) {
-            LOGE("dk: the shader compiler's thread did not start (%d)", e);
-            return false;
-        }
-        uam_started_ = true;
+void DkBackend::StartUamThread() {
+    if (uam_started_) return;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8u << 20);
+    int e = pthread_create(&uam_thread_, &attr, UamMain, this);
+    pthread_attr_destroy(&attr);
+    if (e) {
+        LOGE("dk: the shader compiler's thread did not start (%d)", e);
+        return;
     }
+    uam_started_ = true;
+}
+
+void DkBackend::DrainAsyncShaders() {
+    std::vector<AsyncDone> ready;
+    {
+        std::lock_guard lock(uam_m_);
+        if (async_done_.empty()) return;
+        ready.swap(async_done_);
+    }
+    for (AsyncDone& d : ready) {
+        compiles_++;
+        compile_ns_ += d.ns;
+        auto it = modules_.find(d.hash);
+        if (it == modules_.end()) continue;
+        Module& m = it->second;
+        m.pending = false;
+        if (!d.ok) {
+            LOGE("dk: async shader %016llx failed: %s", (unsigned long long)d.hash, d.log.c_str());
+            continue;
+        }
+        m.pairs = std::move(d.pairs);
+        if (LoadShader(d.dksh, m.shader)) {
+            m.ok = true;
+        } else {
+            LOGE("dk: async shader %016llx did not load", (unsigned long long)d.hash);
+        }
+    }
+}
+
+bool DkBackend::CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log) {
+    StartUamThread();
+    if (!uam_started_) return false;
     auto t0 = std::chrono::steady_clock::now();
     std::unique_lock lock(uam_m_);
     uam_vertex_ = vertex;
@@ -1887,7 +1963,8 @@ void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pa
     q_cv.notify_one();
 }
 
-Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash) {
+Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash, bool sync) {
+    DrainAsyncShaders();
     bool vertex = stage == vkshader::Stage::Vertex;
     uint64_t seed = Hash(entry, std::strlen(entry), vertex ? 1 : 2);
     hash = Hash(src.data(), src.size(), seed);
@@ -1895,6 +1972,18 @@ Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vksha
     Module& m = modules_[hash];
     std::vector<uint8_t> dksh;
     if (!LoadCached(hash, m.pairs, dksh)) {
+        if (!sync) {
+            StartUamThread();
+            if (uam_started_) {
+                m.pending = true;
+                {
+                    std::lock_guard lock(uam_m_);
+                    async_q_.push_back({hash, src, entry, stage});
+                }
+                uam_cv_.notify_one();
+                return nullptr;
+            }
+        }
         std::vector<uint32_t> spirv;
         std::string glsl, log;
         // each stage's textures from unit 0: deko3d binds them per stage
@@ -1927,8 +2016,8 @@ Program* DkBackend::EnsureProgram(uint64_t vh, Module* vs, uint64_t ph, Module* 
 
 Program* DkBackend::FullScreen(const char* hlsl, const char* ps_entry) {
     uint64_t hv, hp;
-    Module* vs = EnsureModule(hlsl, "vs", vkshader::Stage::Vertex, hv);
-    Module* ps = EnsureModule(hlsl, ps_entry, vkshader::Stage::Pixel, hp);
+    Module* vs = EnsureModule(hlsl, "vs", vkshader::Stage::Vertex, hv, true);
+    Module* ps = EnsureModule(hlsl, ps_entry, vkshader::Stage::Pixel, hp, true);
     return vs && ps ? EnsureProgram(hv, vs, hp, ps) : nullptr;
 }
 
@@ -1990,6 +2079,7 @@ void DkBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawShade
 }
 
 void DkBackend::EnsureVertexShaderSlow(const State& s, const Assembled& a, DrawShaders& sh) {
+    DrainAsyncShaders();
     if (auto it = shader_src_.find(sh.vkey); it != shader_src_.end()) {
         sh.vh = it->second;
         auto m = modules_.find(sh.vh);
@@ -2010,6 +2100,7 @@ void DkBackend::EnsureVertexShaderSlow(const State& s, const Assembled& a, DrawS
 }
 
 void DkBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+    DrainAsyncShaders();
     if (last_ps_ && sh.pkey == last_pkey_) {
         sh.ph = last_ph_;
         sh.ps = last_ps_;
