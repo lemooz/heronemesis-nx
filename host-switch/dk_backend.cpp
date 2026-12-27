@@ -52,6 +52,10 @@
 #include "uam_api.h"
 #include "vk_shader.h"
 
+namespace salty_fps {
+void Tick(uint16_t render_w, uint16_t render_h, uint16_t out_w, uint16_t out_h);
+}  // namespace salty_fps
+
 namespace gpu {
 
 namespace {
@@ -3519,6 +3523,9 @@ void DkBackend::Present(const Surface& front) {
     Submit();
     gpu_issue_[slot_] = dkDeviceGetCurrentTimestamp(device_);
     dkQueuePresentImage(queue_, swapchain_, slot);
+    salty_fps::Tick((t && t->img) ? uint16_t(t->img->w) : uint16_t(out_w_),
+                    (t && t->img) ? uint16_t(t->img->h) : uint16_t(out_h_),
+                    uint16_t(out_w_), uint16_t(out_h_));
     presents_++;
     BeginFrame();
     uint64_t waits = acquire_ns_ + frame_wait_ns_ - waits0;

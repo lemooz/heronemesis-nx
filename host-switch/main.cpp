@@ -414,6 +414,10 @@ namespace updater {
 void StartAsync();  // updater.cpp: non-blocking GitHub release auto-updater
 bool RestartRequested();
 }  // namespace updater
+namespace salty_fps {
+void Init();
+void Exit();
+}  // namespace salty_fps
 
 int main(int, char**) {
     // an uncaught C++ exception or std::abort ends the process without a CPU exception: say so in the log first
@@ -452,6 +456,8 @@ int main(int, char**) {
     clocks::StartQuantum(app::Get().guest_quantum_ms);
     pgo::Start();
     updater::StartAsync();
+    salty_fps::Init();
+    kernel::OnExit(salty_fps::Exit);
 
     app::GameFiles game;
     if (!app::FindGame(game)) {
@@ -494,6 +500,7 @@ int main(int, char**) {
     }
     if (updater::RestartRequested()) {
         LOGI("app: restarting to apply downloaded update");
+        salty_fps::Exit();
         logx::Flush();
         appletUnlockExit();
         return 0;
