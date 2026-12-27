@@ -62,6 +62,11 @@ void EditLayout();
 namespace host {
 void CheckForUpdates();
 }  // namespace host
+#ifdef __SWITCH__
+namespace updater {
+std::string BannerText();
+}  // namespace updater
+#endif
 
 namespace app {
 
@@ -1012,6 +1017,21 @@ void DrawUi(double fps) {
             draw->AddText(nullptr, size, pos, fg, hint);
         }
     }
+    // Live GitHub auto-updater notification toast (top-right) when downloading/installed.
+#ifdef __SWITCH__
+    if (std::string msg = updater::BannerText(); !msg.empty()) {
+        ImDrawList* draw = ImGui::GetForegroundDrawList();
+        float size = ImGui::GetFontSize() * 1.05f;
+        ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, msg.c_str());
+        float pad = 10.0f * io.FontGlobalScale;
+        ImVec2 pos(io.DisplaySize.x - tsz.x - pad * 2.5f, 16.0f * io.FontGlobalScale);
+        draw->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                            ImVec2(pos.x + tsz.x + pad, pos.y + tsz.y + pad * 0.6f), IM_COL32(12, 18, 28, 225), 4.0f);
+        draw->AddRect(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                      ImVec2(pos.x + tsz.x + pad, pos.y + tsz.y + pad * 0.6f), IM_COL32(80, 190, 255, 235), 4.0f);
+        draw->AddText(nullptr, size, pos, IM_COL32(245, 250, 255, 255), msg.c_str());
+    }
+#endif
     if (MenuOpen()) {
         PollCapture();
         DrawPanel();

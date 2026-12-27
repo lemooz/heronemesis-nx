@@ -408,6 +408,9 @@ void Start(uint32_t after_seconds);  // prof.cpp
 namespace pgo {
 void Start();  // pgo.cpp: the profile-guided build's training run (nothing in a normal build)
 }  // namespace pgo
+namespace updater {
+void StartAsync();  // updater.cpp: non-blocking GitHub release auto-updater
+}  // namespace updater
 
 int main(int, char**) {
     // an uncaught C++ exception or std::abort ends the process without a CPU exception: say so in the log first
@@ -445,6 +448,7 @@ int main(int, char**) {
     if (app::Get().profile) prof::Start(app::Get().profile_after);
     clocks::StartQuantum(app::Get().guest_quantum_ms);
     pgo::Start();
+    updater::StartAsync();
 
     app::GameFiles game;
     if (!app::FindGame(game)) {

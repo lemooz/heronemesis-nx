@@ -84,7 +84,7 @@ endforeach()
 file(SHA1 ${XBE} xbe_sha1)
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h CONTENT
-     "#define PORT_BUILD \"switch-${PORT_VERSION}-${PORT_RENDERER}\"\n#define PORT_NAME \"${PORT_NAME}\"\n#define PORT_TITLE \"${PORT_TITLE}\"\n#define PORT_GYRO_MODE ${PORT_GYRO_MODE}\n")
+     "#define PORT_BUILD \"switch-${PORT_VERSION}-${PORT_RENDERER}\"\n#define PORT_VERSION \"${PORT_VERSION}\"\n#define PORT_NAME \"${PORT_NAME}\"\n#define PORT_TITLE \"${PORT_TITLE}\"\n#define PORT_GYRO_MODE ${PORT_GYRO_MODE}\n")
 
 # glslang with its HLSL front end (the SDK's shaders are HLSL), built here for the Switch
 set(ENABLE_OPT OFF CACHE BOOL "" FORCE)

@@ -19,9 +19,7 @@ extern "C" ssize_t pread(int fd, void* buf, size_t count, off_t offset) {
     return read(fd, buf, count);
 }
 
-namespace host {
-void CheckForUpdates() {}
-}  // namespace host
+// host::CheckForUpdates is implemented in host-switch/updater.cpp.
 
 namespace touch {
 void Apply(int, input::Pad&) {}
