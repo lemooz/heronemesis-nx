@@ -1836,6 +1836,15 @@ bool DkBackend::LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, st
 }
 
 void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pairs, const std::vector<uint8_t>& dksh) {
+    // Async background SD card cache writer: never stall the render thread on FAT32 microSD I/O during combat.
+    struct CacheWrite {
+        std::filesystem::path path;
+        std::vector<uint8_t> data;
+    };
+    static std::mutex q_m;
+    static std::condition_variable q_cv;
+    static std::vector<CacheWrite> q;
+    static bool started = false;
     std::vector<uint8_t> all(8 + pairs.size() * 4);
     std::memcpy(all.data(), "MPDK", 4);
     uint32_t np = uint32_t(pairs.size());
@@ -1848,14 +1857,34 @@ void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pa
         p[3] = pairs[i].shadow;
     }
     all.insert(all.end(), dksh.begin(), dksh.end());
-    std::filesystem::path path = DkCachePath(hash), tmp = path;
-    tmp += ".tmp";
-    if (FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
-        bool ok = std::fwrite(all.data(), 1, all.size(), f) == all.size();
-        std::fclose(f);
-        std::error_code ec;
-        if (ok) std::filesystem::rename(tmp, path, ec);
+    std::filesystem::path path = DkCachePath(hash);
+    {
+        std::lock_guard lock(q_m);
+        if (!started) {
+            started = true;
+            std::thread([] {
+                for (;;) {
+                    CacheWrite item;
+                    {
+                        std::unique_lock lk(q_m);
+                        q_cv.wait(lk, [] { return !q.empty(); });
+                        item = std::move(q.back());
+                        q.pop_back();
+                    }
+                    std::filesystem::path tmp = item.path;
+                    tmp += ".tmp";
+                    if (FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
+                        bool ok = std::fwrite(item.data.data(), 1, item.data.size(), f) == item.data.size();
+                        std::fclose(f);
+                        std::error_code ec;
+                        if (ok) std::filesystem::rename(tmp, item.path, ec);
+                    }
+                }
+            }).detach();
+        }
+        q.push_back({std::move(path), std::move(all)});
     }
+    q_cv.notify_one();
 }
 
 Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash) {
@@ -3283,7 +3312,8 @@ bool DkBackend::Init(uint32_t width, uint32_t height) {
     }
     if (!CreateDevice()) return false;
     thread_ = std::this_thread::get_id();
-    vkshader::Init(app::ExeDir() / "cache");
+    // Skip intermediate .spv disk writes on deko3d: DkBackend already caches the final DKSH binary asynchronously.
+    vkshader::Init({});
     BeginFrame();
     // the stages without a texture read black ones of their kind
     const uint8_t black[4 * 6] = {};

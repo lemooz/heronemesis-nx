@@ -537,12 +537,12 @@ HLE_STDCALL(D3D_KickOffAndWaitForIdle, 0) {
 HLE_FASTCALL(CDevice_KickOff, 0) { return 0; }
 
 HLE_STDCALL(D3DDevice_MakeSpace, 0) {
-    LOG_FIRST(16, "d3d: MakeSpace from %08X, some caller still pushes hardware commands", R32(ctx.esp));
+    LOG_FIRST(1, "d3d: MakeSpace from %08X, some caller still pushes hardware commands", R32(ctx.esp));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     return ScratchPush();
 }
 HLE_STDCALL(D3D_MakeRequestedSpace, 2) {
-    LOG_FIRST(16, "d3d: MakeRequestedSpace from %08X", R32(ctx.esp));
+    LOG_FIRST(1, "d3d: MakeRequestedSpace from %08X", R32(ctx.esp));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     return ScratchPush();
 }
@@ -1523,6 +1523,7 @@ void EndPrimitive() {
     // The render thread identifies shaders by pointer; keep each source alive.
     static std::map<std::tuple<gpu::VertexShader*, uint32_t, uint32_t>, Made> made;
     static std::vector<float> packed;
+    if (packed.capacity() < 4096) packed.reserve(4096);
     uint32_t prim = g_im_prim;
     uint32_t count = uint32_t(g_im_vertices.size() / kImFloats);
     uint32_t handle = g_state.vs_handle;
@@ -1836,20 +1837,50 @@ void DrawOverlay() {
     Return(ctx, 0, 5);
 }
 
-// Marvel Nemesis NX: D3DDevice_RunPushBuffer (0x39D5F0) support ported from 15Cyber/marvel-nemesis-recomp.
+// Marvel Nemesis NX: D3DDevice_RunPushBuffer (0x39D5F0) with zero-allocation parsed batch cache.
 namespace d3d {
 
 namespace {
 struct PushBufferStats {
-    std::atomic<uint64_t> calls{0}, submitted{0}, rejected{0}, empty{0}, skipped{0};
+    std::atomic<uint64_t> calls{0}, submitted{0}, rejected{0}, empty{0}, skipped{0}, cache_hits{0};
 };
 PushBufferStats g_push_buffer_stats;
+
+struct RecordedDraw {
+    uint32_t prim;
+    std::vector<uint16_t> indices;
+};
+
+struct CachedPushBuffer {
+    uint64_t sig = 0;
+    std::vector<RecordedDraw> draws;
+};
+
+std::unordered_map<uint64_t, CachedPushBuffer> g_pb_cache;
+
+uint64_t PushBufferSig(const uint8_t* bytes, uint32_t size) {
+    uint64_t h = 1469598103934665603ull ^ size;
+    // Fast sparse fingerprint over start, middle, and end (catches reused guest allocations in O(1))
+    uint32_t step = std::max<uint32_t>(4, (size / 64) & ~3u);
+    for (uint32_t off = 0; off + 4 <= size; off += step) {
+        uint32_t w = 0;
+        std::memcpy(&w, bytes + off, 4);
+        h = (h ^ w) * 1099511628211ull;
+    }
+    if (size >= 8) {
+        uint32_t tail = 0;
+        std::memcpy(&tail, bytes + size - 8, 4);
+        h = (h ^ tail) * 1099511628211ull;
+    }
+    return h;
+}
 }  // namespace
 
 void LogPushBufferStats(const char* context) {
-    LOGR("d3d: RunPushBuffer stats (%s): calls=%llu submitted=%llu empty=%llu skipped=%llu rejected=%llu",
+    LOGR("d3d: RunPushBuffer stats (%s): calls=%llu hits=%llu submitted=%llu empty=%llu skipped=%llu rejected=%llu",
          context ? context : "summary",
          (unsigned long long)g_push_buffer_stats.calls.load(std::memory_order_relaxed),
+         (unsigned long long)g_push_buffer_stats.cache_hits.load(std::memory_order_relaxed),
          (unsigned long long)g_push_buffer_stats.submitted.load(std::memory_order_relaxed),
          (unsigned long long)g_push_buffer_stats.empty.load(std::memory_order_relaxed),
          (unsigned long long)g_push_buffer_stats.skipped.load(std::memory_order_relaxed),
@@ -1863,11 +1894,9 @@ void RunPushBuffer(uint32_t push_buffer, uint32_t fixup) {
         g_push_buffer_stats.skipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    // D3DPushBuffer layout: Common (+0), Data (+4), Lock (+8), Size (+12), AllocationSize (+16), Run (+20).
     uint32_t common = R32(push_buffer);
     uint32_t data = R32(push_buffer + 4);
     uint32_t size = R32(push_buffer + 12);
-    // Common sign bit selects a CPU-copy push buffer whose Data is already a guest virtual address.
     uint32_t data_va = (common & 0x80000000u) ? data : mem::VirtualFromPhysical(data);
     const uint8_t* bytes = nullptr;
     if (data && size >= 4 && size <= 0x400000 && !(size & 3))
@@ -1885,10 +1914,25 @@ void RunPushBuffer(uint32_t push_buffer, uint32_t fixup) {
     if (!bytes) { reject("invalid resource size or data", 0, size); return; }
     if (fixup) { reject("fixup not supported", 0, fixup); return; }
 
-    struct RecordedDraw {
-        uint32_t prim;
-        std::vector<uint16_t> indices;
-    };
+    const uint64_t key = (uint64_t(data_va) << 32) | size;
+    const uint64_t sig = PushBufferSig(bytes, size);
+    auto it = g_pb_cache.find(key);
+    if (it != g_pb_cache.end() && it->second.sig == sig) {
+        g_push_buffer_stats.cache_hits.fetch_add(1, std::memory_order_relaxed);
+        if (it->second.draws.empty()) {
+            g_push_buffer_stats.empty.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        Walk(Dev(kDevPush));
+        SyncDeferred();
+        for (const RecordedDraw& d : it->second.draws) {
+            g_backend->Draw(g_state, d.prim, 0, uint32_t(d.indices.size()),
+                            reinterpret_cast<const uint8_t*>(d.indices.data()));
+        }
+        g_push_buffer_stats.submitted.fetch_add(it->second.draws.size(), std::memory_order_relaxed);
+        return;
+    }
+
     std::vector<RecordedDraw> draws;
     RecordedDraw current{};
     uint32_t end = size - 4;
@@ -1934,18 +1978,24 @@ void RunPushBuffer(uint32_t push_buffer, uint32_t fixup) {
         }
     }
     if (current.prim) { reject("unterminated primitive", end, current.prim); return; }
-    if (draws.empty()) {
+
+    if (g_pb_cache.size() >= 1024) g_pb_cache.clear();
+    CachedPushBuffer& entry = g_pb_cache[key];
+    entry.sig = sig;
+    entry.draws = std::move(draws);
+
+    if (entry.draws.empty()) {
         g_push_buffer_stats.empty.fetch_add(1, std::memory_order_relaxed);
         return;
     }
 
     Walk(Dev(kDevPush));
     SyncDeferred();
-    for (const RecordedDraw& d : draws) {
+    for (const RecordedDraw& d : entry.draws) {
         g_backend->Draw(g_state, d.prim, 0, uint32_t(d.indices.size()),
                         reinterpret_cast<const uint8_t*>(d.indices.data()));
     }
-    g_push_buffer_stats.submitted.fetch_add(draws.size(), std::memory_order_relaxed);
+    g_push_buffer_stats.submitted.fetch_add(entry.draws.size(), std::memory_order_relaxed);
 }
 
 }  // namespace d3d
