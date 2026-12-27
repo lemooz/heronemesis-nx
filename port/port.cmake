@@ -1,0 +1,7 @@
+# Marvel Nemesis: Rise of the Imperfects (Original Xbox, NTSC-U, TitleID 0x4541038A, XDK 5849)
+# Native Nintendo Switch port (ARM64 / Tegra X1 / deko3d / stock clocks)
+set(PORT_NAME MarvelNemesisNX)
+set(PORT_TITLE "Marvel Nemesis: Rise of the Imperfects")
+set(PORT_AUTHOR "MarvelNemesisNX")
+set(PORT_VERSION "0.1.0")
+set(PORT_GYRO_MODE 0)

@@ -1,0 +1,14 @@
+# Third-Party Credits & Notices — Marvel Nemesis NX
+
+This project is an unofficial fan static-recompilation port of **Marvel Nemesis: Rise of the Imperfects** (Original Xbox) for Nintendo Switch. No copyrighted game assets, disc images, XBE executables, or recompiled game code are included in this repository.
+
+## Upstream Projects & Licenses
+
+- **15Cyber/marvel-nemesis-recomp** (MIT): Title-specific hooks (`D3DDevice_RunPushBuffer`, XAPI cluster size, DirectSound `SetEG`/`Pause`, motion-set cleanup guard), `config/game.toml` symbol map for XDK 5849, Daily Bugle negative EXP fog fix, and 3D volume DXT texture fix.
+- **TGP482/XboxXBERecomp** (MIT): Original Xbox x86 static recompiler, kernel/XDK HLE runtime, shader translator, and texture/vertex layers (`sdk/XboxXBE-Recomp/LICENSE`).
+- **maafeu/MPayne2-nx & XboxSwitchPortKit** (MIT): Nintendo Switch (`libnx` / ARM64) host layer (`host-switch/`), native **deko3d** GPU backend (`dk_backend.cpp`), OpenGL fallback (`gl_backend.cpp`), `audren` 48 kHz audio output, HID + HD Rumble input, exception/crash handler, and GCC 16 GCS patcher (`tools/patch_gcs.py`).
+- **devkitPro / libnx / deko3d / uam** (zlib / ISC / MIT): Nintendo Switch homebrew toolchain, Maxwell GPU library, and runtime DKSH shader compiler (`third_party/uam`).
+- **Khronos glslang & SPIRV-Cross** (Apache-2.0 / BSD): HLSL -> SPIR-V -> GLSL shader pipeline (`third_party/glslang`, `third_party/spirv-cross`).
+- **toml++** (MIT) & **Dear ImGui** (MIT): Configuration parser and on-screen options/FPS overlay (`third_party/tomlplusplus`, `third_party/imgui`).
+
+Marvel Nemesis: Rise of the Imperfects is a trademark of its respective rights holders (Marvel / Electronic Arts).
