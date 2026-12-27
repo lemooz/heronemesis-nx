@@ -22,6 +22,7 @@
 
 #include "app/app.h"
 #include "build_info.h"
+#include "common/options.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "host.h"
@@ -197,7 +198,8 @@ bool Widescreen() {
 }
 
 float RenderScale(uint32_t guest_height) {
-    float h = Output().height * (Get().render_percent / 100.0f);
+    uint32_t pct = (g_op_mode == AppletOperationMode_Console) ? game::Opt().render_percent_docked : Get().render_percent;
+    float h = Output().height * (pct / 100.0f);
     return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
 }
 
@@ -410,6 +412,7 @@ void Start();  // pgo.cpp: the profile-guided build's training run (nothing in a
 }  // namespace pgo
 namespace updater {
 void StartAsync();  // updater.cpp: non-blocking GitHub release auto-updater
+bool RestartRequested();
 }  // namespace updater
 
 int main(int, char**) {
@@ -473,7 +476,7 @@ int main(int, char**) {
 
     // the applet's messages (HOME, docking, exit) on this thread; the game runs on its own
     auto alive = std::chrono::steady_clock::now();
-    while (appletMainLoop() && !kernel::QuitAsked()) {
+    while (appletMainLoop() && !kernel::QuitAsked() && !updater::RestartRequested()) {
         // Flush logs every 30 s (instead of 5 s) to avoid periodic microSD FAT32 flush stutters during combat;
         // crashes and clean exits always flush immediately.
         if (std::chrono::steady_clock::now() - alive > std::chrono::seconds(30)) {
@@ -488,6 +491,12 @@ int main(int, char**) {
             LOGI("app: %s", m == AppletOperationMode_Console ? "docked" : "handheld");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (updater::RestartRequested()) {
+        LOGI("app: restarting to apply downloaded update");
+        logx::Flush();
+        appletUnlockExit();
+        return 0;
     }
     if (kernel::QuitAsked()) kernel::FinishQuit();
     logx::Flush();

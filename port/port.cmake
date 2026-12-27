@@ -3,5 +3,5 @@
 set(PORT_NAME MarvelNemesisNX)
 set(PORT_TITLE "Marvel Nemesis: Rise of the Imperfects")
 set(PORT_AUTHOR "MarvelNemesisNX")
-set(PORT_VERSION "1.0.3")
+set(PORT_VERSION "1.0.4")
 set(PORT_GYRO_MODE 0)

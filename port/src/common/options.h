@@ -69,6 +69,15 @@ struct Options {
     float right_sensitivity = 1.0f;
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
     std::string language = "int";  // one of kLanguages
+    // Marvel Nemesis NX Switch options
+    uint32_t render_percent_docked = 75;  // separate docked render resolution scale (50..100%)
+    bool rumble = true;                   // HD Rumble enabled
+    bool swap_ab = false;                 // swap A/B buttons (Nintendo vs Xbox layout)
+    uint32_t object_distance = 100;       // native object draw distance percent (75, 100, 150, 200)
+    bool p1_inf_health = false;           // native cheat: Player 1 infinite health
+    bool p1_inf_energy = false;           // native cheat: Player 1 infinite energy/rage
+    bool p2_inf_health = false;           // native cheat: Player 2 infinite health
+    bool p2_inf_energy = false;           // native cheat: Player 2 infinite energy/rage
     bool infinite_ammo = false;  // cheat: the player's magazine and reserve never go down
     uint32_t rapid_fire = 1;  // cheat: times the player's rate of fire, 1 the game's
     bool no_recoil = false;  // cheat: the player's shots do not kick the view
@@ -95,5 +104,18 @@ inline std::atomic<bool> g_focus_paused{false};  // the game thread waits while 
 inline std::atomic<uint32_t> g_focus_pauses{0};  // focus pauses ended so far
 void WaitWhileUnfocused();  // native/game_host.cpp: game thread, before the present
 bool HudShown();  // src/game/hud.cpp: the player's HUD drew lately, a hint's pause too
+
+}  // namespace game
+
+struct X86Context;
+
+namespace game {
+
+namespace cheats {
+enum class Unlock : uint32_t { None = 0, All = 1, Characters = 2, Arenas = 3, Cards = 4, Comics = 5 };
+void RequestUnlock(Unlock u);
+void RequestRefill(int player);  // 0 = P1, 1 = P2
+void Tick(X86Context& ctx);
+}  // namespace cheats
 
 }  // namespace game

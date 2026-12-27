@@ -762,6 +762,7 @@ FrameTimes g_times;
 
 HLE_STDCALL(D3DDevice_Swap, 1) {
     game::WaitWhileUnfocused();
+    game::cheats::Tick(ctx);
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after
@@ -1547,11 +1548,15 @@ void EndPrimitive() {
             m.vs->stream_stride[0] += 16;
         }
     }
-    packed.clear();
+    const uint32_t stride_floats = m.vs->stream_stride[0] / 4;
+    packed.resize(size_t(count) * stride_floats);
+    float* dst = packed.data();
     for (uint32_t v = 0; v < count; v++) {
+        const float* base_v = &g_im_vertices[v * kImFloats];
         for (uint32_t s = 0; s < kImSlots; s++) {
-            const float* slot = &g_im_vertices[v * kImFloats + s * 4];
-            if (g_im_mask >> s & 1) packed.insert(packed.end(), slot, slot + 4);
+            if (!(g_im_mask >> s & 1)) continue;
+            std::memcpy(dst, base_v + s * 4, 16);
+            dst += 4;
         }
     }
     g_state.vs = m.vs;

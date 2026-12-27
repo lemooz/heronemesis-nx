@@ -63,8 +63,12 @@ namespace host {
 void CheckForUpdates();
 }  // namespace host
 #ifdef __SWITCH__
+#include "build_info.h"
 namespace updater {
 std::string BannerText();
+bool UpdateReady();
+std::string InstalledTag();
+void RequestRestart();
 }  // namespace updater
 #endif
 
@@ -102,6 +106,8 @@ constexpr uint32_t kAnisoValues[] = {0, 2, 4, 8, 16};
 const char* const kAnisoNames[] = {"GAME DEFAULT", "2x", "4x", "8x", "16x"};
 constexpr uint32_t kDistances[] = {1, 2, 4, 8};
 const char* const kDistanceNames[] = {"GAME DEFAULT", "2x", "4x", "8x"};
+constexpr uint32_t kObjectDistances[] = {75, 100, 150, 200};
+const char* const kObjectDistanceNames[] = {"75% (PERF)", "100% (DEFAULT)", "150%", "200%"};
 constexpr uint32_t kFmvScales[] = {0, 1};
 const char* const kFmvScaleNames[] = {"FILL", "4:3"};
 constexpr uint32_t kScreenFilters[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
@@ -209,7 +215,7 @@ int OptionRow(const char* label, const char* value) {
     RowBox box = MeasureRow();
     ImGui::PushID(label);
     int step = 0;
-    ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(box.row_w, box.row_h));
+    if (ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(box.row_w, box.row_h))) step = 1;
     if (ImGui::IsItemFocused()) {
         FillItem();
         // left / right step the value: the row keeps them from the nav, which moved the focus off it (to the tabs)
@@ -260,12 +266,71 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kInfiniteAmmo, kRapidFire, kNoRecoil, kGameSpeed, kGodMode, kOneHitKill, kInfiniteGrenades,
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kBrightness, kSkipRevsub, kSkipShadow,
-             kGyroVertical, kGyroAxis, kGyroSteadiness, kGyroDriftFix, kOled, kRenderWide };
+             kGyroVertical, kGyroAxis, kGyroSteadiness, kGyroDriftFix, kOled, kRenderWide,
+             kRenderDocked, kObjectDistance, kRumble, kSwapAb,
+             kP1InfHealth, kP1InfEnergy, kP1Refill, kP2InfHealth, kP2InfEnergy, kP2Refill,
+             kUnlockAll, kUnlockChars, kUnlockArenas, kUnlockCards, kUnlockComics };
 
 using rows::Kind;
 using rows::Row;
 
 // the recomp's settings in pages of their own, grouped within; the game's options menu shows the headings too
+#ifdef __SWITCH__
+constexpr Row kGraphicsRows[] = {
+    {Kind::Heading, -1, "DISPLAY"},
+    {Kind::Value, kRenderResolution, "HANDHELD RESOLUTION"},
+    {Kind::Value, kRenderDocked, "DOCKED RESOLUTION"},
+    {Kind::Value, kRenderWide, "WIDE RENDERING"},
+    {Kind::Value, kScreenFilter, "SCREEN FILTER"},
+    {Kind::Value, kBrightness, "BRIGHTNESS"},
+    {Kind::Value, kOled, "OLED SCREEN BOOST"},
+    {Kind::Heading, -1, "PERFORMANCE"},
+    {Kind::Value, kVsync, "VERTICAL SYNC"},
+    {Kind::Value, kMaxFps, "MAX FRAME RATE"},
+    {Kind::Value, kFpsCounter, "FPS COUNTER"},
+    {Kind::Heading, -1, "QUALITY"},
+    {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
+    {Kind::Value, kObjectDistance, "OBJECT DRAW DISTANCE"},
+};
+
+constexpr Row kMotionRows[] = {
+    {Kind::Heading, -1, "CONTROLS"},
+    {Kind::Value, kRumble, "HD RUMBLE"},
+    {Kind::Value, kSwapAb, "SWAP A / B BUTTONS"},
+};
+
+constexpr Row kControllerRows[] = {
+    {Kind::Value, kLeftDeadzone, "LEFT STICK DEADZONE"},
+    {Kind::Value, kRightDeadzone, "RIGHT STICK DEADZONE"},
+    {Kind::Value, kLeftSensitivity, "LEFT STICK SENSITIVITY"},
+    {Kind::Value, kRightSensitivity, "RIGHT STICK SENSITIVITY"},
+};
+
+constexpr Row kGeneralRows[] = {
+    {Kind::Heading, -1, "BOOT & AUDIO"},
+    {Kind::Value, kSkipIntros, "SKIP INTRO LOGOS"},
+    {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
+    {Kind::Heading, -1, "UPDATES"},
+    {Kind::Value, kCheckUpdates, "GITHUB AUTO-UPDATE"},
+};
+
+constexpr Row kCheatRows[] = {
+    {Kind::Heading, -1, "PLAYER 1"},
+    {Kind::Value, kP1InfHealth, "P1 INFINITE HEALTH"},
+    {Kind::Value, kP1InfEnergy, "P1 INFINITE ENERGY"},
+    {Kind::Value, kP1Refill, "P1 REFILL HEALTH & ENERGY"},
+    {Kind::Heading, -1, "PLAYER 2"},
+    {Kind::Value, kP2InfHealth, "P2 INFINITE HEALTH"},
+    {Kind::Value, kP2InfEnergy, "P2 INFINITE ENERGY"},
+    {Kind::Value, kP2Refill, "P2 REFILL HEALTH & ENERGY"},
+    {Kind::Heading, -1, "UNLOCKS (NATIVE)"},
+    {Kind::Value, kUnlockAll, "UNLOCK EVERYTHING"},
+    {Kind::Value, kUnlockChars, "UNLOCK ALL CHARACTERS"},
+    {Kind::Value, kUnlockArenas, "UNLOCK ALL ARENAS"},
+    {Kind::Value, kUnlockCards, "UNLOCK ALL CARDS"},
+    {Kind::Value, kUnlockComics, "UNLOCK ALL COMICS"},
+};
+#else
 constexpr Row kGraphicsRows[] = {
     {Kind::Heading, -1, "DISPLAY"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
@@ -281,24 +346,6 @@ constexpr Row kGraphicsRows[] = {
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kSkipRevsub, "SKIP LAMP SHADOWS"},
 };
-
-// The controller page: on the Switch its motion controls (the gyro turns the view through src/game/mouse.cpp), then
-// the sticks' (DrawRows). Max Payne 2 has no touch controls on either host (touch:: is host-*/stubs.cpp's) and no
-// gyro on the PC, so the base's TOUCH rows are gone (they showed "-" and 0% on the console, 2026-11-24) and the PC's
-// page is the sticks' alone
-#ifdef __SWITCH__
-constexpr Row kMotionRows[] = {
-    {Kind::Heading, -1, "MOTION CONTROLS"},
-    {Kind::Value, kGyro, "GYROSCOPE"},
-    {Kind::Value, kGyroSensitivity, "GYRO SENSITIVITY"},
-    {Kind::Value, kGyroVertical, "GYRO VERTICAL SPEED"},
-    {Kind::Value, kGyroAxis, "GYRO HORIZONTAL AXIS"},
-    {Kind::Value, kGyroSteadiness, "GYRO STEADINESS"},
-    {Kind::Value, kGyroDriftFix, "GYRO DRIFT CORRECTION"},
-    {Kind::Value, kGyroInvertX, "GYRO INVERT X"},
-    {Kind::Value, kGyroInvertY, "GYRO INVERT Y"},
-};
-#endif
 
 // on the game's control setup page, under its own rows
 constexpr Row kControllerRows[] = {
@@ -328,6 +375,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kUnlockLevels, "UNLOCK ALL MISSIONS"},
     {Kind::Value, kUnlockBlackOps, "UNLOCK BLACK OPS"},
 };
+#endif
 
 const std::vector<Row>& InputRows() {
     static const std::vector<Row> list = [] {
@@ -364,6 +412,12 @@ bool* ToggleFlag(Settings& s, int id) {
         case kInfiniteGrenades: return &o.infinite_grenades;
         case kUnlockLevels: return &o.unlock_levels;
         case kUnlockBlackOps: return &o.unlock_black_ops;
+        case kRumble: return &o.rumble;
+        case kSwapAb: return &o.swap_ab;
+        case kP1InfHealth: return &o.p1_inf_health;
+        case kP1InfEnergy: return &o.p1_inf_energy;
+        case kP2InfHealth: return &o.p2_inf_health;
+        case kP2InfEnergy: return &o.p2_inf_energy;
         default: return nullptr;
     }
 }
@@ -382,11 +436,23 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
     game::Options& o = game::Opt();
     switch (id) {
         case kRenderResolution: {
-            // 20% to 200% in steps of 5
+            // 50% to 100% in steps of 5 on Switch (720p base)
+#ifdef __SWITCH__
+            if (step) s.render_percent = uint32_t(StepRange(int(s.render_percent), 50, 100, 5, step));
+            std::snprintf(text, sizeof(text), "%u%% (%ux%u)", s.render_percent, 1280u * s.render_percent / 100,
+                          720u * s.render_percent / 100);
+#else
             if (step) s.render_percent = uint32_t(StepRange(int(s.render_percent), 20, 200, 5, step));
             Mode out = Output();
             std::snprintf(text, sizeof(text), "%u%% (%ux%u)", s.render_percent, out.width * s.render_percent / 100,
                           out.height * s.render_percent / 100);
+#endif
+            return true;
+        }
+        case kRenderDocked: {
+            if (step) o.render_percent_docked = uint32_t(StepRange(int(o.render_percent_docked), 50, 100, 5, step));
+            std::snprintf(text, sizeof(text), "%u%% (%ux%u)", o.render_percent_docked,
+                          1920u * o.render_percent_docked / 100, 1080u * o.render_percent_docked / 100);
             return true;
         }
         case kRenderWide:
@@ -440,6 +506,10 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
         case kDrawDistance:
             std::snprintf(text, sizeof(text), "%s", kDistanceNames[StepTable(kDistances, o.draw_distance, step)]);
             return true;
+        case kObjectDistance:
+            std::snprintf(text, sizeof(text), "%s",
+                          kObjectDistanceNames[StepTable(kObjectDistances, o.object_distance, step)]);
+            return true;
         default:
             return false;
     }
@@ -459,6 +529,34 @@ bool StepCheatRow(int id, int step, char (&text)[64]) {
             // 25% to 200% in steps of 25
             if (step) o.game_speed = uint32_t(StepRange(int(o.game_speed), 25, 200, 25, step));
             std::snprintf(text, sizeof(text), o.game_speed == 100 ? "%u%% (DEFAULT)" : "%u%%", o.game_speed);
+            return true;
+        case kP1Refill:
+            if (step) game::cheats::RequestRefill(0);
+            std::snprintf(text, sizeof(text), "APPLY");
+            return true;
+        case kP2Refill:
+            if (step) game::cheats::RequestRefill(1);
+            std::snprintf(text, sizeof(text), "APPLY");
+            return true;
+        case kUnlockAll:
+            if (step) game::cheats::RequestUnlock(game::cheats::Unlock::All);
+            std::snprintf(text, sizeof(text), "UNLOCK");
+            return true;
+        case kUnlockChars:
+            if (step) game::cheats::RequestUnlock(game::cheats::Unlock::Characters);
+            std::snprintf(text, sizeof(text), "UNLOCK");
+            return true;
+        case kUnlockArenas:
+            if (step) game::cheats::RequestUnlock(game::cheats::Unlock::Arenas);
+            std::snprintf(text, sizeof(text), "UNLOCK");
+            return true;
+        case kUnlockCards:
+            if (step) game::cheats::RequestUnlock(game::cheats::Unlock::Cards);
+            std::snprintf(text, sizeof(text), "UNLOCK");
+            return true;
+        case kUnlockComics:
+            if (step) game::cheats::RequestUnlock(game::cheats::Unlock::Comics);
+            std::snprintf(text, sizeof(text), "UNLOCK");
             return true;
         default:
             return false;
@@ -527,9 +625,18 @@ void StepInputRow(int id, int step, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "OPEN");
             break;
         case kCheckUpdates:
-            // any step asks; the answer comes in a dialog over the game
+#ifdef __SWITCH__
+            if (updater::UpdateReady()) {
+                if (step) updater::RequestRestart();
+                std::snprintf(text, sizeof(text), "RESTART (%s)", updater::InstalledTag().c_str());
+            } else {
+                if (step) host::CheckForUpdates();
+                std::snprintf(text, sizeof(text), "CHECK (v%s)", PORT_VERSION);
+            }
+#else
             if (step) host::CheckForUpdates();
             std::snprintf(text, sizeof(text), "CHECK");
+#endif
             break;
         case kGyroSensitivity:
             // 0.1 to 5.0 in steps of 0.1, on the Switch to 10.0
@@ -630,17 +737,30 @@ std::string KeyText(std::string keys) {
 
 // as options_menu.cpp's captions
 // Black's cheats page is left out: its patches do not apply to Cold Fear
+#ifdef __SWITCH__
+const char* const kPages[] = {"GRAPHICS", "CONTROLLER", "GENERAL", "CHEATS"};
+constexpr int kSettingsPage = 0;
+constexpr int kTouchPage = 1;
+constexpr int kGeneralPage = 2;
+constexpr int kCheatsPage = 3;
+constexpr int kKeyboardPage = 4;
+#else
 const char* const kPages[] = {"GRAPHICS", "CONTROLLER", "GENERAL", "MOUSE AND KEYBOARD"};
 constexpr int kSettingsPage = 0;
 constexpr int kTouchPage = 1;
 constexpr int kGeneralPage = 2;
 constexpr int kKeyboardPage = 3;
 constexpr int kCheatsPage = 4;
+#endif
 
 void RestoreDefaults(int page) {
     game::Options& o = game::Opt();
     if (page == kCheatsPage) {
         game::Options none;
+        o.p1_inf_health = none.p1_inf_health;
+        o.p1_inf_energy = none.p1_inf_energy;
+        o.p2_inf_health = none.p2_inf_health;
+        o.p2_inf_energy = none.p2_inf_energy;
         o.infinite_ammo = none.infinite_ammo;
         o.rapid_fire = none.rapid_fire;
         o.no_recoil = none.no_recoil;
@@ -790,7 +910,7 @@ void DrawRows(int page) {
     const Row* list = rows::Page(page, &count);
     DrawList(list, count);
     if (page != kTouchPage) return;
-    Section("CONTROLLER");
+    Section("STICKS");
     DrawList(kControllerRows, std::size(kControllerRows));
 }
 
@@ -836,7 +956,11 @@ void DrawTabs() {
 }
 
 void DrawTitle() {
-    std::string title = "MARVEL NEMESIS NX — " + Ui("SETTINGS");
+#ifdef __SWITCH__
+    std::string title = std::string("MARVEL NEMESIS NX v") + PORT_VERSION + " - " + Ui("SETTINGS");
+#else
+    std::string title = "MARVEL NEMESIS NX - " + Ui("SETTINGS");
+#endif
     float title_pad = (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(title.c_str()).x) * 0.5f;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(title_pad, 0.0f));
     ImGui::TextUnformatted(title.c_str());

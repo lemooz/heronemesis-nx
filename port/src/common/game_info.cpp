@@ -16,11 +16,20 @@ namespace {
 void Pad(int port, input::Pad& pad) {
     input::SeenPad(pad);
     if (port == 0) pad.connected = true;
-    if (app::MenuOpen()) pad = input::Pad{.connected = pad.connected};
-    else if (port == 0) input::Keyboard(pad);
+    if (app::MenuOpen()) {
+        pad = input::Pad{.connected = pad.connected};
+        return;
+    }
+    if (Opt().swap_ab) std::swap(pad.analog[0], pad.analog[1]);
+    if (port == 0) input::Keyboard(pad);
 }
 
 void Rumble(int port, uint16_t& left, uint16_t& right) {
+    if (!Opt().rumble) {
+        left = 0;
+        right = 0;
+        return;
+    }
     if (port != 0 || !input::KeyboardActive()) return;
     left = 0;
     right = 0;
@@ -85,6 +94,11 @@ const app::GameInfo app::kGame = {
     .missing = L"Put your extracted Xbox copy of Marvel Nemesis in sdmc:/switch/MarvelNemesisNX/game/ (default.xbe and game folders).",
     .images = {{"default.xbe", "MarvelNemesisNX"}},
     .options = {{"fps_counter", &game::Opt().fps_counter, nullptr},
+                {"skip_intros", &game::Opt().skip_intros, nullptr},
+                {"render_percent_docked", nullptr, &game::Opt().render_percent_docked},
+                {"object_distance", nullptr, &game::Opt().object_distance},
+                {"rumble", &game::Opt().rumble, nullptr},
+                {"swap_ab", &game::Opt().swap_ab, nullptr},
                 {"screen_filter", nullptr, &game::Opt().screen_filter},
                 {"brightness", nullptr, &game::Opt().brightness},
                 {"render_wide", nullptr, &game::Opt().render_wide},

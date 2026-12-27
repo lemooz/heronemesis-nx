@@ -35,6 +35,9 @@ std::mutex g_banner_m;
 std::string g_banner;
 std::chrono::steady_clock::time_point g_banner_until{};
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_update_ready{false};
+std::atomic<bool> g_restart_requested{false};
+std::string g_installed_tag;
 
 void SetBanner(const std::string& msg, int seconds = 10) {
     std::lock_guard lock(g_banner_m);
@@ -122,7 +125,8 @@ std::string FindNroDownloadUrl(const std::string& json) {
     }
 }
 
-bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_file, size_t* out_bytes, int max_redirects = 5) {
+bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_file, size_t* out_bytes,
+              int timeout_sec = 6, int max_redirects = 5) {
     std::string cur_url = start_url;
     for (int redir = 0; redir <= max_redirects; redir++) {
         ParsedUrl u = ParseHttpsUrl(cur_url);
@@ -139,7 +143,7 @@ bool HttpsGet(const std::string& start_url, std::string* out_body, FILE* out_fil
             freeaddrinfo(res);
             return false;
         }
-        struct timeval tv{8, 0};
+        struct timeval tv{timeout_sec, 0};
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -299,31 +303,18 @@ void RunUpdateCheck(bool manual) {
         ~Guard() { g_running.store(false); }
     } guard;
 
-    // Check internet availability first so offline consoles exit immediately with zero stutter.
-    bool online = false;
-    if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
-        NifmInternetConnectionType ctype{};
-        u32 strength = 0;
-        NifmInternetConnectionStatus cstatus{};
-        if (R_SUCCEEDED(nifmGetInternetConnectionStatus(&ctype, &strength, &cstatus)) &&
-            cstatus == NifmInternetConnectionStatus_Connected) {
-            online = true;
-        }
-        nifmExit();
-    }
-    if (!online) {
-        if (manual) SetBanner("Sem conexao Wi-Fi para verificar atualizacoes.", 5);
-        LOGI("updater: offline, skipping GitHub check");
-        return;
-    }
-
+    // Do NOT gate on nifmGetInternetConnectionStatus(): Atmosphère DNS MITM / 90DNS blocks
+    // Nintendo's connectivity test (ctest.cdn.nintendo.net), making nifm report offline even
+    // when Wi-Fi and GitHub are reachable. Connect directly with a short socket timeout instead.
     if (R_FAILED(socketInitializeDefault())) {
         LOGW("updater: socketInitializeDefault failed");
+        if (manual) SetBanner("Rede indisponivel no Switch.", 5);
         return;
     }
     if (R_FAILED(sslInitialize(2))) {
         socketExit();
         LOGW("updater: sslInitialize failed");
+        if (manual) SetBanner("Servico SSL indisponivel.", 5);
         return;
     }
 
@@ -331,10 +322,10 @@ void RunUpdateCheck(bool manual) {
     if (manual) SetBanner("Verificando atualizacoes no GitHub...", 5);
 
     std::string json;
-    bool fetched = HttpsGet(kRepoApiUrl, &json, nullptr, nullptr);
+    bool fetched = HttpsGet(kRepoApiUrl, &json, nullptr, nullptr, 5);
     if (!fetched || json.empty()) {
         LOGI("updater: GitHub release check returned no release (offline or no published release yet)");
-        if (manual) SetBanner("Nenhuma release encontrada no GitHub.", 5);
+        if (manual) SetBanner("Sem resposta do GitHub (offline ou sem release).", 5);
         sslExit();
         socketExit();
         return;
@@ -367,7 +358,7 @@ void RunUpdateCheck(bool manual) {
 
     FILE* f = std::fopen(tmp_path.string().c_str(), "wb");
     size_t downloaded = 0;
-    bool dl_ok = f && HttpsGet(nro_url, nullptr, f, &downloaded);
+    bool dl_ok = f && HttpsGet(nro_url, nullptr, f, &downloaded, 20);
     if (f) std::fclose(f);
 
     if (!dl_ok || !ValidateNroFile(tmp_path)) {
@@ -391,8 +382,13 @@ void RunUpdateCheck(bool manual) {
         std::filesystem::rename(bak_path, nro_path, ec);
         SetBanner("Erro ao instalar atualizacao " + tag + ".", 8);
     } else {
+        {
+            std::lock_guard lock(g_banner_m);
+            g_installed_tag = tag;
+        }
+        g_update_ready.store(true, std::memory_order_release);
         LOGI("updater: installed %s (%zu bytes) -> %s", tag.c_str(), downloaded, nro_path.string().c_str());
-        SetBanner("Atualizacao " + tag + " instalada! Reinicie o jogo para aplicar.", 15);
+        SetBanner("Atualizacao " + tag + " instalada! Abra o Menu (L3+R3) para reiniciar.", 15);
     }
 
     sslExit();
@@ -414,6 +410,26 @@ std::string BannerText() {
     }
     return g_banner;
 }
+
+bool UpdateReady() { return g_update_ready.load(std::memory_order_acquire); }
+
+std::string InstalledTag() {
+    std::lock_guard lock(g_banner_m);
+    return g_installed_tag;
+}
+
+void RequestRestart() {
+    std::string path = (app::ExeDir() / (std::string(PORT_NAME) + ".nro")).string();
+    if (envHasNextLoad()) {
+        envSetNextLoad(path.c_str(), path.c_str());
+        LOGI("updater: scheduled next load -> %s", path.c_str());
+    } else {
+        LOGI("updater: envHasNextLoad unavailable, exiting cleanly to apply update");
+    }
+    g_restart_requested.store(true, std::memory_order_release);
+}
+
+bool RestartRequested() { return g_restart_requested.load(std::memory_order_acquire); }
 
 }  // namespace updater
 
